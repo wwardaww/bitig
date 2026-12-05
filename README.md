@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>Fiziksel klavyeni bozmadan sistem genelinde Çağatayca (`چ`) · Osmanlıca (`ع`) · Göktürkçe (`𐱅`) yaz.</strong><br/>
-  <em>Open-source, 100% offline, layout-agnostic Turkic Input Method Engine (IME) written in Rust with native Linux/Pardus IBus &amp; macOS InputMethodKit bridges.</em>
+  <em>Open-source, 100% offline, layout-agnostic Turkic Input Method Engine (IME) written in Rust with native Linux/Pardus IBus, macOS InputMethodKit &amp; Windows TSF bridges.</em>
 </p>
 
 <p align="center">
@@ -67,7 +67,7 @@ Tarihî Türk yazı dilleriyle yazmak isteyen kullanıcılar genelde iki yoldan 
   - **Göktürkçe (`𐱅`):** 1.690 madde + tam Unicode `U+10C00–U+10C48` Orhun tamga motoru (`ök/ük/kö/kü` için daima `𐰜` `U+10C1C`, sıfır `U+10C30`; `türk → 𐱅𐰇𐰼𐰜`, `tanrı / tenri → 𐱅𐰭𐰼𐰃`, `android → 𐰦𐰺𐰆𐰃𐰓`, `gözükecek → 𐰏𐰇𐰔𐰜𐰲𐰚`, özel isimlerde `arda → 1 𐰺𐰑𐰀 (Orhun) · 2 𐰀𐰺𐰑𐰀 (Yeni)`).
   - **Akıllı Ayırıcı (`Space` vs `Tab / Enter`):** Göktürkçe modunda `Space` seçili adayı onaylayıp Orhun sözcük ayırıcısı **`⁚` (`U+205A`)** ekler; Çağatayca ve Osmanlıca'da standart boşluk bırakır. `Tab` veya `Enter` adayı ek ayırıcı olmadan saf hâliyle yazar.
   - **Latin (`Aa`):** Tek kısayolla (`Shift + F6`) anlık doğrudan yazım modu.
-- **Tek Rust Çekirdek (`bitig-core`), Tüm İşletim Sistemleri:** `cdylib` + `staticlib` olarak derlenen çekirdek ortak [`core/include/bitig.h`](./core/include/bitig.h) C-ABI sözleşmesi üzerinden Linux IBus, macOS `InputMethodKit` ve gelecekteki Windows/Android/iOS istemcilerine hizmet verir.
+- **Tek Rust Çekirdek (`bitig-core`), Tüm İşletim Sistemleri:** `cdylib` + `staticlib` olarak derlenen çekirdek ortak [`core/include/bitig.h`](./core/include/bitig.h) C-ABI sözleşmesi üzerinden Linux IBus ve macOS `InputMethodKit` istemcilerine, Rust kütüphanesi olarak da doğrudan Windows TSF istemcisine hizmet verir; gelecekteki Android/iOS istemcileri de aynı çekirdeği kullanacaktır.
 
 ---
 
@@ -83,7 +83,7 @@ Tarihî Türk yazı dilleriyle yazmak isteyen kullanıcılar genelde iki yoldan 
 
 ---
 
-## Klavye Kısayolları (IBus & macOS)
+## Klavye Kısayolları (IBus, macOS & Windows)
 
 | Kısayol | İşlev |
 | :--- | :--- |
@@ -146,6 +146,28 @@ cp -R dist/Bitig.app ~/Library/Input\ Methods/
 
 Oturumu kapatıp açtıktan sonra **System Settings → Keyboard → Text Input → Edit → `+` → Turkish → `Bitig`** seçeneğini etkinleştirin.
 
+### Windows 10 / 11 (`x64` & `x86`)
+
+Gereksinimler: [Rust](https://rustup.rs) (`stable-x86_64-pc-windows-msvc`) ve Visual Studio Build Tools (**C++ ile masaüstü geliştirme** iş yükü).
+
+```powershell
+git clone https://github.com/wwardaww/bitig.git
+cd bitig
+# 64-bit ve 32-bit TSF DLL'lerini derleyip dist\windows\ klasörüne hazırlar
+powershell -ExecutionPolicy Bypass -File windows\build-windows.ps1
+# Yönetici (Administrator) PowerShell'de:
+powershell -ExecutionPolicy Bypass -File dist\windows\install.ps1
+```
+
+Kurulum, DLL'leri `C:\Program Files\Bitig` altına kopyalayıp `regsvr32` ile kaydeder ve **`Türkçe (Bitig)`** klavyesini Türkçe dil listenize ekler (**Ayarlar → Zaman ve dil → Dil ve bölge → Türkçe → Klavyeler**).
+
+1. `Win + Space` ile **Türkçe (Bitig)** klavyesine geçin.
+2. Görev çubuğundaki **`چ` / `ع` / `𐱅` / `Aa`** göstergesine sol tıklayarak modlar arasında dolaşın, sağ tıklayarak mod menüsünü açın ya da `Shift + F6–F9` kullanın. Seçtiğiniz mod tüm uygulamalarda hatırlanır.
+
+Kaldırmak için yönetici PowerShell'de `powershell -ExecutionPolicy Bypass -File dist\windows\uninstall.ps1` komutunu çalıştırın.
+
+> **Not (Göktürkçe Yazı Tipi):** Windows 10/11 ile gelen **Segoe UI Historic** Orhun tamgalarını destekler; aday penceresi Göktürkçe modda bu yazı tipini kullanır.
+
 ---
 
 ## Geliştirme ve Test / Development & Verification
@@ -165,6 +187,13 @@ dpkg-deb --info dist/bitig_0.1.0_amd64.deb
 dpkg-deb --contents dist/bitig_0.1.0_amd64.deb
 ```
 
+```powershell
+# 4. Windows TSF köprüsü (windows/): test, clippy ve x64 + x86 DLL üretimi
+cargo test -p bitig-windows
+cargo clippy -p bitig-windows --all-targets -- -D warnings
+powershell -ExecutionPolicy Bypass -File windows\build-windows.ps1
+```
+
 ---
 
 ## Çok Platformlu Yol Haritası / Roadmap
@@ -175,7 +204,7 @@ dpkg-deb --contents dist/bitig_0.1.0_amd64.deb
 | **Linux / Pardus / Ubuntu / Debian** | IBus (`Python GI` + `ctypes`) + `.deb` paketi | **Hazır (`v0.1.0`)** |
 | **macOS (Universal `arm64 + x86_64`)** | Swift `InputMethodKit` (`Bitig.app`) + GitHub Actions CI | **Hazır (`v0.1.0`)** |
 | **Linux Wayland / KDE (Fcitx5)** | C++ Fcitx5 addon (`bitig.h` üzerinden) | Planlandı (`v0.2`) |
-| **Windows 10 / 11** | Text Services Framework (TSF) COM DLL (`bitig.h` üzerinden) | Planlandı (`v0.2`) |
+| **Windows 10 / 11 (`x64 + x86`)** | Rust Text Services Framework (TSF) COM DLL (`windows/`, `bitig_tsf.dll`) | **Hazır (`v0.1.0`)** |
 | **Android** | `InputMethodService` + Kotlin JNI (`libbitig_core.so`) | Planlandı (`v0.3`) |
 | **iOS / iPadOS** | `UIInputViewController` + Swift `XCFramework` (`libbitig_core.a`) | Planlandı (`v0.3`) |
 
@@ -257,7 +286,7 @@ Bitig'in çevrimdışı gömülü sözlükleri, yüzyıllar boyunca Türk yazı 
 
 ## Destek Ol / Support
 
-Tarihî Türk yazı dillerini tüm işletim sistemlerinde yaşatmak ve Windows / Android / iOS köprülerini hızlandırmak için projeye **GitHub Sponsors** üzerinden destek olabilirsiniz:
+Tarihî Türk yazı dillerini tüm işletim sistemlerinde yaşatmak ve Android / iOS köprülerini hızlandırmak için projeye **GitHub Sponsors** üzerinden destek olabilirsiniz:
 
 <p align="left">
   <a href="https://github.com/sponsors/wwardaww">
