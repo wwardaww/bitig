@@ -45,29 +45,3 @@ jobs:
         with:
           name: bitig-linux-deb
           path: dist/bitig_*.deb
-
-  macos:
-    name: macOS Universal (arm64 + x86_64 InputMethodKit .app)
-    runs-on: macos-14
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Install Rust universal Apple targets
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-apple-darwin,x86_64-apple-darwin
-
-      - name: Run Rust core tests
-        run: cargo test -- --nocapture
-
-      - name: Build Universal Bitig.app
-        run: |
-          bash macos/Bitig/build-macos.sh
-          tar -czf dist/Bitig-macos-universal.tar.gz -C dist Bitig.app
-
-      - name: Upload macOS Universal .app artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: bitig-macos-universal
-          path: dist/Bitig-macos-universal.tar.gz
