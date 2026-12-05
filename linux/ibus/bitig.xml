@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<component>
+    <name>org.cagataysama.IBus.Bitig</name>
+    <description>Bitig — Çağatayca, Osmanlıca ve Göktürkçe (Orhun) Yazım Motoru</description>
+    <exec>/usr/libexec/ibus-engine-bitig --ibus</exec>
+    <version>0.1.0</version>
+    <author>Çağatay Sama &lt;https://github.com/wwardaww/bitig&gt;</author>
+    <license>MPL-2.0</license>
+    <homepage>https://github.com/wwardaww/bitig</homepage>
+    <textdomain>bitig</textdomain>
+    <engines>
+        <engine>
+            <name>bitig</name>
+            <language>tr</language>
+            <license>MPL-2.0</license>
+            <author>Çağatay Sama &lt;https://github.com/wwardaww/bitig&gt;</author>
+            <icon>/usr/share/icons/hicolor/scalable/apps/bitig.svg</icon>
+            <layout>default</layout>
+            <longname>Bitig</longname>
+            <description>Türkçe Q, Türkçe F, Azerbaycan ve QWERTY dizilimleriyle Çağatayca, Osmanlıca ve Göktürkçe (Orhun) yazım motoru</description>
+            <rank>80</rank>
+            <symbol>چ</symbol>
+        </engine>
+    </engines>
+</component>

@@ -1,0 +1,19 @@
+# Rust build outputs
+/target/
+**/*.rs.bk
+
+# Packaging & release artifacts
+/dist/
+*.deb
+*.app/
+*.dmg
+
+# Python bytecode
+__pycache__/
+*.py[cod]
+
+# Editor & OS files
+.DS_Store
+*.swp
+.vscode/
+.idea/

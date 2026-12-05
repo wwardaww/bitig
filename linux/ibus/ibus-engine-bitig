@@ -1,0 +1,547 @@
+#!/usr/bin/env python3
+"""
+Bitig — IBus Input Method Engine for Linux (Pardus, Ubuntu, Debian, Fedora, Arch).
+
+Displays as `Türkçe (Bitig)` / `Turkish (Bitig)` in GNOME & XFCE Settings.
+Layout-agnostic (`<layout>default</layout>`): works on top of Türkçe Q, Türkçe F,
+Azerbaijani (`ə, x, q`), and English QWERTY physical keyboard layouts.
+
+Bridges to the 100% offline Rust core (`libbitig_core.so`) via `ctypes`.
+"""
+
+from __future__ import annotations
+
+import ctypes
+import json
+import os
+import sys
+from pathlib import Path
+from typing import Any, Optional
+
+# Mode constants matching `include/bitig.h`
+MODE_LATIN = 0
+MODE_CHAGATAI = 1
+MODE_OTTOMAN = 2
+MODE_GOKTURK = 3
+
+MODE_META = {
+    MODE_LATIN: ("mode.latin", "Latin (Aa)", "Aa"),
+    MODE_CHAGATAI: ("mode.chagatai", "Çağatayca (چ)", "چ"),
+    MODE_OTTOMAN: ("mode.ottoman", "Osmanlıca (ع)", "ع"),
+    MODE_GOKTURK: ("mode.gokturk", "Göktürkçe (𐱅)", "𐱅"),
+}
+
+PROP_KEY_TO_MODE = {meta[0]: mode_id for mode_id, meta in MODE_META.items()}
+
+PUNCTUATION_COMMIT_CHARS = set(".,!?;:()[]{}\"'/-")
+ORKHON_WORD_SEPARATOR = "\u205A"  # ⁚ TWO DOT PUNCTUATION
+
+
+def resolve_space_commit(core: "BitigCore") -> Optional[str]:
+    """Resolves the Space key action based on active mode and preedit state.
+
+    - Göktürkçe (`MODE_GOKTURK`):
+        * preedit non-empty -> `selected + "\\u205A"` (⁚)
+        * preedit empty     -> `"\\u205A"` (⁚)
+    - Çağatayca (`MODE_CHAGATAI`) / Osmanlıca (`MODE_OTTOMAN`):
+        * preedit non-empty -> `selected + " "`
+        * preedit empty     -> `None` (pass through normal space)
+    - Latin (`MODE_LATIN`):
+        * `None` (pass through)
+    """
+    mode = core.get_mode()
+    if mode == MODE_LATIN:
+        return None
+    has_preedit = bool(core.get_state()["preedit"])
+    if mode == MODE_GOKTURK:
+        if has_preedit:
+            committed = core.commit_raw()
+            return f"{committed}{ORKHON_WORD_SEPARATOR}"
+        return ORKHON_WORD_SEPARATOR
+    if has_preedit:
+        committed = core.commit_raw()
+        return f"{committed} "
+    return None
+
+
+def find_core_library() -> Path:
+    """Locates `libbitig_core.so` from env, local dev tree, or system install."""
+    env_override = os.environ.get("BITIG_CORE_LIB")
+    if env_override:
+        p = Path(env_override)
+        if p.is_file():
+            return p
+
+    here = Path(__file__).resolve().parent
+    candidates = [
+        # Local Cargo build outputs (release first, then debug)
+        here.parent.parent / "target" / "release" / "libbitig_core.so",
+        here.parent.parent / "target" / "debug" / "libbitig_core.so",
+        # Local user install (~/.local/lib)
+        Path.home() / ".local" / "lib" / "bitig" / "libbitig_core.so",
+        # System package install paths (Pardus / Debian / Ubuntu / Fedora / Arch)
+        Path("/usr/lib/bitig/libbitig_core.so"),
+        Path("/usr/lib/x86_64-linux-gnu/bitig/libbitig_core.so"),
+        Path("/usr/lib64/bitig/libbitig_core.so"),
+        Path("/usr/local/lib/libbitig_core.so"),
+    ]
+    for path in candidates:
+        if path.is_file():
+            return path
+
+    raise FileNotFoundError(
+        "libbitig_core.so bulunamadı. "
+        "Derlemek için: `cargo build --release` veya `BITIG_CORE_LIB` ortam değişkenini ayarlayın."
+    )
+
+
+class BitigCore:
+    """Memory-safe Python ctypes wrapper around `libbitig_core.so`."""
+
+    def __init__(self, lib_path: Optional[Path] = None) -> None:
+        resolved = lib_path or find_core_library()
+        self._lib_path = resolved
+        self._lib = ctypes.CDLL(str(resolved))
+        self._bind_signatures()
+        self._handle: int = self._lib.bitig_engine_new()
+        if not self._handle:
+            raise RuntimeError("bitig_engine_new() NULL döndürdü")
+
+    def _bind_signatures(self) -> None:
+        lib = self._lib
+        lib.bitig_engine_new.argtypes = []
+        lib.bitig_engine_new.restype = ctypes.c_void_p
+
+        lib.bitig_engine_free.argtypes = [ctypes.c_void_p]
+        lib.bitig_engine_free.restype = None
+
+        lib.bitig_set_mode.argtypes = [ctypes.c_void_p, ctypes.c_uint8]
+        lib.bitig_set_mode.restype = None
+
+        lib.bitig_get_mode.argtypes = [ctypes.c_void_p]
+        lib.bitig_get_mode.restype = ctypes.c_uint8
+
+        lib.bitig_push_utf8.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
+        lib.bitig_push_utf8.restype = ctypes.c_bool
+
+        lib.bitig_backspace.argtypes = [ctypes.c_void_p]
+        lib.bitig_backspace.restype = ctypes.c_bool
+
+        lib.bitig_clear.argtypes = [ctypes.c_void_p]
+        lib.bitig_clear.restype = None
+
+        lib.bitig_move_selection.argtypes = [ctypes.c_void_p, ctypes.c_int32]
+        lib.bitig_move_selection.restype = ctypes.c_bool
+
+        # Use c_void_p to retain exact heap pointer and free cleanly via bitig_string_free
+        lib.bitig_get_preedit_json.argtypes = [ctypes.c_void_p]
+        lib.bitig_get_preedit_json.restype = ctypes.c_void_p
+
+        lib.bitig_select_index.argtypes = [ctypes.c_void_p, ctypes.c_size_t]
+        lib.bitig_select_index.restype = ctypes.c_void_p
+
+        lib.bitig_commit_raw.argtypes = [ctypes.c_void_p]
+        lib.bitig_commit_raw.restype = ctypes.c_void_p
+
+        lib.bitig_string_free.argtypes = [ctypes.c_void_p]
+        lib.bitig_string_free.restype = None
+
+    def _consume_c_string(self, ptr: Optional[int]) -> str:
+        if not ptr:
+            return ""
+        try:
+            raw = ctypes.string_at(ptr)
+            return raw.decode("utf-8", errors="replace")
+        finally:
+            self._lib.bitig_string_free(ptr)
+
+    def close(self) -> None:
+        if getattr(self, "_handle", None):
+            self._lib.bitig_engine_free(self._handle)
+            self._handle = 0
+
+    def __del__(self) -> None:
+        self.close()
+
+    def set_mode(self, mode: int) -> None:
+        self._lib.bitig_set_mode(self._handle, ctypes.c_uint8(mode))
+
+    def get_mode(self) -> int:
+        return int(self._lib.bitig_get_mode(self._handle))
+
+    def push_utf8(self, text: str) -> bool:
+        return bool(self._lib.bitig_push_utf8(self._handle, text.encode("utf-8")))
+
+    def backspace(self) -> bool:
+        return bool(self._lib.bitig_backspace(self._handle))
+
+    def clear(self) -> None:
+        self._lib.bitig_clear(self._handle)
+
+    def move_selection(self, delta: int) -> bool:
+        return bool(self._lib.bitig_move_selection(self._handle, ctypes.c_int32(delta)))
+
+    def get_state(self) -> dict[str, Any]:
+        payload = self._consume_c_string(self._lib.bitig_get_preedit_json(self._handle))
+        if not payload:
+            return {
+                "preedit": "",
+                "mode": "latin",
+                "mode_id": MODE_LATIN,
+                "selected_index": 0,
+                "candidates": [],
+            }
+        return json.loads(payload)
+
+    def select_index(self, index: int) -> str:
+        return self._consume_c_string(
+            self._lib.bitig_select_index(self._handle, ctypes.c_size_t(index))
+        )
+
+    def commit_raw(self) -> str:
+        return self._consume_c_string(self._lib.bitig_commit_raw(self._handle))
+
+
+def format_candidate_display(cand: dict[str, str]) -> str:
+    """Formats an IME candidate row for the IBus LookupTable popup."""
+    text = cand.get("text", "")
+    label = cand.get("label", "")
+    note = cand.get("note", "")
+    if label and note:
+        return f"{text}   {label} · {note}"
+    if label:
+        return f"{text}   ({label})"
+    if note:
+        return f"{text}   · {note}"
+    return text
+
+
+def _build_ibus_engine_class():
+    """Lazily constructs the GI IBus.Engine subclass when running under IBus."""
+    import gi
+
+    gi.require_version("IBus", "1.0")
+    from gi.repository import GLib, IBus
+
+    class BitigEngine(IBus.Engine):
+        __gtype_name__ = "BitigEngine"
+
+        def __init__(self) -> None:
+            super().__init__()
+            self._core = BitigCore()
+            self._core.set_mode(MODE_CHAGATAI)
+            self._lookup_table = IBus.LookupTable.new(9, 0, True, True)
+            self._prop_list = self._create_properties()
+
+        def _create_properties(self) -> IBus.PropList:
+            prop_list = IBus.PropList()
+            sub_props = IBus.PropList()
+
+            current_mode = self._core.get_mode()
+            for mode_id in (MODE_LATIN, MODE_CHAGATAI, MODE_OTTOMAN, MODE_GOKTURK):
+                key, label, _symbol = MODE_META[mode_id]
+                state = (
+                    IBus.PropState.CHECKED
+                    if mode_id == current_mode
+                    else IBus.PropState.UNCHECKED
+                )
+                item = IBus.Property(
+                    key=key,
+                    prop_type=IBus.PropType.RADIO,
+                    label=IBus.Text.new_from_string(label),
+                    icon="",
+                    tooltip=IBus.Text.new_from_string(f"Yazım modu: {label}"),
+                    sensitive=True,
+                    visible=True,
+                    state=state,
+                    sub_props=None,
+                )
+                sub_props.append(item)
+
+            _, cur_label, cur_symbol = MODE_META[current_mode]
+            self._mode_menu = IBus.Property(
+                key="InputMode",
+                prop_type=IBus.PropType.MENU,
+                label=IBus.Text.new_from_string(f"Yazım modu: {cur_label}"),
+                symbol=IBus.Text.new_from_string(cur_symbol),
+                icon="/usr/share/icons/hicolor/scalable/apps/bitig.svg",
+                tooltip=IBus.Text.new_from_string(
+                    "Bitig — Yazım modu (Shift+F6/F7/F8/F9 · Ctrl+Shift+M)"
+                ),
+                sensitive=True,
+                visible=True,
+                state=IBus.PropState.UNCHECKED,
+                sub_props=sub_props,
+            )
+            self._sub_props = sub_props
+            prop_list.append(self._mode_menu)
+            return prop_list
+
+        def _switch_mode(self, new_mode: int) -> None:
+            # Commit any pending composition cleanly before switching to Latin
+            state = self._core.get_state()
+            if new_mode == MODE_LATIN and state["preedit"]:
+                committed = self._core.commit_raw()
+                if committed:
+                    self.commit_text(IBus.Text.new_from_string(committed))
+                self._clear_ui()
+
+            self._core.set_mode(new_mode)
+            _, cur_label, cur_symbol = MODE_META[new_mode]
+            self._mode_menu.set_label(
+                IBus.Text.new_from_string(f"Yazım modu: {cur_label}")
+            )
+            self._mode_menu.set_symbol(IBus.Text.new_from_string(cur_symbol))
+
+            idx = 0
+            while True:
+                prop = self._sub_props.get(idx)
+                if prop is None:
+                    break
+                target_mode = PROP_KEY_TO_MODE.get(prop.get_key(), -1)
+                prop.set_state(
+                    IBus.PropState.CHECKED
+                    if target_mode == new_mode
+                    else IBus.PropState.UNCHECKED
+                )
+                self.update_property(prop)
+                idx += 1
+
+            self.update_property(self._mode_menu)
+            self._sync_ui()
+
+        def _clear_ui(self) -> None:
+            # GTK4 apps (e.g. gnome-text-editor) keep cached preedit ghosts unless
+            # an empty preedit text is explicitly flushed before hide_preedit_text().
+            self.update_preedit_text(IBus.Text.new_from_string(""), 0, False)
+            self.hide_preedit_text()
+            self.hide_lookup_table()
+            self._lookup_table.clear()
+
+        def _sync_ui(self) -> None:
+            state = self._core.get_state()
+            preedit: str = state["preedit"]
+            candidates: list[dict[str, str]] = state["candidates"]
+            selected: int = state["selected_index"]
+
+            if not preedit:
+                self._clear_ui()
+                return
+
+            attrs = IBus.AttrList()
+            attrs.append(
+                IBus.attr_underline_new(IBus.AttrUnderline.SINGLE, 0, len(preedit))
+            )
+            preedit_text = IBus.Text.new_from_string(preedit)
+            preedit_text.set_attributes(attrs)
+            self.update_preedit_text(preedit_text, len(preedit), True)
+
+            self._lookup_table.clear()
+            for cand in candidates[:9]:
+                display = format_candidate_display(cand)
+                self._lookup_table.append_candidate(IBus.Text.new_from_string(display))
+
+            if candidates:
+                self._lookup_table.set_cursor_pos(min(selected, len(candidates) - 1))
+                self.update_lookup_table(self._lookup_table, True)
+            else:
+                self.hide_lookup_table()
+
+        def _commit_text_str(self, text: str) -> None:
+            self._clear_ui()
+            if text:
+                self.commit_text(IBus.Text.new_from_string(text))
+
+        def do_focus_in(self) -> None:
+            self.register_properties(self._prop_list)
+
+        def do_focus_out(self) -> None:
+            self._core.clear()
+            self._clear_ui()
+
+        def do_reset(self) -> None:
+            self._core.clear()
+            self._clear_ui()
+
+        def do_disable(self) -> None:
+            self._core.clear()
+            self._clear_ui()
+
+        def do_property_activate(self, prop_name: str, prop_state: int) -> None:
+            if prop_name in PROP_KEY_TO_MODE and prop_state == IBus.PropState.CHECKED:
+                self._switch_mode(PROP_KEY_TO_MODE[prop_name])
+
+        def do_candidate_clicked(self, index: int, _button: int, _state: int) -> None:
+            committed = self._core.select_index(index)
+            self._commit_text_str(committed)
+
+        def do_process_key_event(self, keyval: int, _keycode: int, state: int) -> bool:
+            if state & IBus.ModifierType.RELEASE_MASK:
+                return False
+
+            ctrl = bool(state & IBus.ModifierType.CONTROL_MASK)
+            alt = bool(state & IBus.ModifierType.MOD1_MASK)
+            super_mod = bool(
+                state & (IBus.ModifierType.SUPER_MASK | IBus.ModifierType.MOD4_MASK)
+            )
+            shift = bool(state & IBus.ModifierType.SHIFT_MASK)
+
+            # Quick mode hotkeys: Shift+F6..F9 or Ctrl+Shift+M
+            if shift and not ctrl and not alt and not super_mod:
+                if keyval == IBus.KEY_F6:
+                    self._switch_mode(MODE_LATIN)
+                    return True
+                if keyval == IBus.KEY_F7:
+                    self._switch_mode(MODE_CHAGATAI)
+                    return True
+                if keyval == IBus.KEY_F8:
+                    self._switch_mode(MODE_OTTOMAN)
+                    return True
+                if keyval == IBus.KEY_F9:
+                    self._switch_mode(MODE_GOKTURK)
+                    return True
+
+            if ctrl and shift and not alt and not super_mod and keyval in (
+                IBus.KEY_M,
+                IBus.KEY_m,
+            ):
+                next_mode = (self._core.get_mode() + 1) % 4
+                self._switch_mode(next_mode)
+                return True
+
+            # Never intercept OS / application shortcuts
+            if ctrl or alt or super_mod:
+                return False
+
+            # Direct pass-through in Latin mode
+            if self._core.get_mode() == MODE_LATIN:
+                return False
+
+            cur_state = self._core.get_state()
+            has_preedit = bool(cur_state["preedit"])
+
+            if has_preedit:
+                if keyval == IBus.KEY_Escape:
+                    self._core.clear()
+                    self._clear_ui()
+                    return True
+
+                if keyval == IBus.KEY_BackSpace:
+                    self._core.backspace()
+                    self._sync_ui()
+                    return True
+
+                if keyval in (IBus.KEY_Down, IBus.KEY_KP_Down):
+                    self._core.move_selection(1)
+                    self._sync_ui()
+                    return True
+
+                if keyval in (IBus.KEY_ISO_Left_Tab, IBus.KEY_Up, IBus.KEY_KP_Up):
+                    self._core.move_selection(-1)
+                    self._sync_ui()
+                    return True
+
+                if keyval in (IBus.KEY_Page_Down, IBus.KEY_KP_Page_Down):
+                    self._core.move_selection(3)
+                    self._sync_ui()
+                    return True
+
+                if keyval in (IBus.KEY_Page_Up, IBus.KEY_KP_Page_Up):
+                    self._core.move_selection(-3)
+                    self._sync_ui()
+                    return True
+
+                # Tab or Enter: commit selected candidate cleanly (no trailing space or ⁚)
+                if keyval in (IBus.KEY_Tab, IBus.KEY_Return, IBus.KEY_KP_Enter):
+                    committed = self._core.commit_raw()
+                    self._commit_text_str(committed)
+                    return True
+
+                if IBus.KEY_1 <= keyval <= IBus.KEY_9:
+                    idx = keyval - IBus.KEY_1
+                    if idx < len(cur_state["candidates"]):
+                        committed = self._core.select_index(idx)
+                        self._commit_text_str(committed)
+                        return True
+
+            # Space key: Göktürkçe -> Orkhon separator ⁚ (even on empty preedit);
+            # Chagatai/Ottoman -> candidate + " " when composing, pass-through when empty.
+            if keyval == IBus.KEY_space:
+                space_commit = resolve_space_commit(self._core)
+                if space_commit is not None:
+                    self._commit_text_str(space_commit)
+                    return True
+                return False
+
+            # Layout-aware Unicode conversion (TR Q, TR F, Azeri ə/x/q, QWERTY)
+            ch = IBus.keyval_to_unicode(keyval)
+            if not ch or ch == "\x00":
+                return False
+
+            if ch.isalpha():
+                self._core.push_utf8(ch)
+                self._sync_ui()
+                return True
+
+            if has_preedit and ch in PUNCTUATION_COMMIT_CHARS:
+                committed = self._core.commit_raw()
+                self._commit_text_str(f"{committed}{ch}")
+                return True
+
+            return False
+
+    return BitigEngine, IBus, GLib
+
+
+def main() -> int:
+    if "--xml" in sys.argv:
+        xml_path = Path(__file__).resolve().parent / "bitig.xml"
+        if xml_path.is_file():
+            sys.stdout.write(xml_path.read_text(encoding="utf-8"))
+        return 0
+
+    EngineClass, IBus, GLib = _build_ibus_engine_class()
+    IBus.init()
+
+    bus = IBus.Bus()
+    if not bus.is_connected():
+        sys.stderr.write("IBus daemon bağlantısı kurulamadı.\n")
+        return 1
+
+    factory = IBus.Factory.new(bus.get_connection())
+    factory.add_engine("bitig", EngineClass.__gtype__)
+
+    if "--ibus" in sys.argv:
+        bus.request_name("org.cagataysama.IBus.Bitig", 0)
+    else:
+        component = IBus.Component.new(
+            "org.cagataysama.IBus.Bitig",
+            "Bitig — Çağatayca, Osmanlıca ve Göktürkçe Yazım Motoru",
+            "0.1.0",
+            "MPL-2.0",
+            "Çağatay Sama",
+            "https://github.com/wwardaww/bitig",
+            "",
+            "bitig",
+        )
+        engine_desc = IBus.EngineDesc.new(
+            "bitig",
+            "Bitig",
+            "Çağatayca, Osmanlıca ve Göktürkçe (Orhun) yazım motoru",
+            "tr",
+            "MPL-2.0",
+            "Çağatay Sama",
+            "/usr/share/icons/hicolor/scalable/apps/bitig.svg",
+            "default",
+        )
+        component.add_engine(engine_desc)
+        bus.register_component(component)
+
+    loop = GLib.MainLoop()
+    bus.connect("disconnected", lambda _bus: loop.quit())
+    loop.run()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

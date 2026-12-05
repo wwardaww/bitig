@@ -1,0 +1,73 @@
+name: Bitig CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  linux:
+    name: Linux (Rust Tests + IBus Bridge + Pardus/Debian .deb)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Install Linux IBus GI dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ibus python3 python3-gi gir1.2-ibus-1.0 dpkg-dev
+
+      - name: Run Rust core tests & strict clippy
+        run: |
+          cargo test -- --nocapture
+          cargo clippy --all-targets -- -D warnings
+
+      - name: Build release core & run Python IBus bridge tests
+        run: |
+          cargo build --release --package bitig-core
+          python3 linux/ibus/test_ibus_bridge.py
+
+      - name: Build & verify .deb package (Pardus / Ubuntu / Debian)
+        run: |
+          bash linux/packaging/build-deb.sh
+          dpkg-deb --info dist/bitig_*.deb
+          dpkg-deb --contents dist/bitig_*.deb
+
+      - name: Upload Linux .deb artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: bitig-linux-deb
+          path: dist/bitig_*.deb
+
+  macos:
+    name: macOS Universal (arm64 + x86_64 InputMethodKit .app)
+    runs-on: macos-14
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust universal Apple targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - name: Run Rust core tests
+        run: cargo test -- --nocapture
+
+      - name: Build Universal Bitig.app
+        run: |
+          bash macos/Bitig/build-macos.sh
+          tar -czf dist/Bitig-macos-universal.tar.gz -C dist Bitig.app
+
+      - name: Upload macOS Universal .app artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: bitig-macos-universal
+          path: dist/Bitig-macos-universal.tar.gz
