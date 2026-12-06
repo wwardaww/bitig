@@ -517,7 +517,7 @@ def main() -> int:
         component = IBus.Component.new(
             "org.cagataysama.IBus.Bitig",
             "Bitig — Çağatayca, Osmanlıca ve Göktürkçe Yazım Motoru",
-            "0.1.0",
+            "0.2.0",
             "MPL-2.0",
             "Çağatay Sama",
             "https://github.com/wwardaww/bitig",

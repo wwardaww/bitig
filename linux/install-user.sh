@@ -31,7 +31,7 @@ Sistem genelinde GNOME/XFCE Ayarlar → Klavye listesinde "Türkçe (Bitig)" ola
 görünmesi için .deb paketini kurmanız önerilir:
 
   bash linux/packaging/build-deb.sh
-  sudo apt install ./dist/bitig_0.1.0_amd64.deb
+  sudo apt install ./dist/bitig_0.2.0_amd64.deb
   ibus restart
 
 Geliştirici testi için doğrudan çalıştırma:

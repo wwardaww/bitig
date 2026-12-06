@@ -9,7 +9,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 
 PKG_NAME="bitig"
-PKG_VERSION="0.1.0"
+PKG_VERSION="${PKG_VERSION:-0.2.0}"
 PKG_ARCH="$(dpkg --print-architecture 2>/dev/null || echo amd64)"
 OUT_DIR="${ROOT_DIR}/dist"
 STAGE_DIR="$(mktemp -d "${TMPDIR:-/tmp}/bitig-deb.XXXXXX")"

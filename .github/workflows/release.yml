@@ -1,0 +1,216 @@
+name: Bitig Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to build & publish (e.g. v0.2.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-linux:
+    name: Build Linux (.deb)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Install Linux IBus GI & packaging dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ibus python3 python3-gi gir1.2-ibus-1.0 dpkg-dev
+
+      - name: Run Rust core tests & strict clippy
+        run: |
+          cargo test -- --nocapture
+          cargo clippy --all-targets -- -D warnings
+
+      - name: Build release core & run Python IBus bridge tests
+        run: |
+          cargo build --release --package bitig-core
+          python3 linux/ibus/test_ibus_bridge.py
+
+      - name: Build & verify .deb package
+        run: |
+          TAG="${{ inputs.tag || github.ref_name }}"
+          VERSION="${TAG#v}"
+          PKG_VERSION="${VERSION}" bash linux/packaging/build-deb.sh
+          dpkg-deb --info "dist/bitig_${VERSION}_amd64.deb"
+          dpkg-deb --contents "dist/bitig_${VERSION}_amd64.deb"
+
+      - name: Upload Linux release artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-linux
+          path: dist/bitig_*.deb
+          if-no-files-found: error
+
+  build-macos:
+    name: Build macOS Universal (.tar.gz)
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust universal Apple targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - name: Run Rust core tests & strict clippy
+        run: |
+          cargo test -- --nocapture
+          cargo clippy --all-targets -- -D warnings
+
+      - name: Build & package Universal Bitig.app
+        run: |
+          TAG="${{ inputs.tag || github.ref_name }}"
+          VERSION="${TAG#v}"
+          bash macos/Bitig/build-macos.sh
+          plutil -lint dist/Bitig.app/Contents/Info.plist dist/Bitig.app/Contents/Resources/*.lproj/InfoPlist.strings
+          tar -czf "dist/Bitig-${VERSION}-macos-universal.tar.gz" -C dist Bitig.app
+          ls -lh "dist/Bitig-${VERSION}-macos-universal.tar.gz"
+
+      - name: Upload macOS release artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-macos
+          path: dist/Bitig-*-macos-universal.tar.gz
+          if-no-files-found: error
+
+  build-windows:
+    name: Build Windows TSF (.zip)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+          targets: x86_64-pc-windows-msvc, i686-pc-windows-msvc
+
+      - name: Run Rust tests & strict clippy (core + TSF bridge)
+        run: |
+          cargo test -- --nocapture
+          cargo clippy --all-targets -- -D warnings
+          cargo clippy -p bitig-windows --target i686-pc-windows-msvc -- -D warnings
+
+      - name: Build TSF DLLs (x64 + x86) & package zip
+        shell: pwsh
+        run: |
+          $tag = "${{ inputs.tag || github.ref_name }}"
+          $version = $tag.TrimStart('v')
+          ./windows/build-windows.ps1
+          Copy-Item LICENSE dist/windows/ -Force
+          Copy-Item DATA-LICENSE.md dist/windows/ -Force
+          Get-ChildItem dist/windows/ | Format-Table Name, Length -AutoSize
+          $zipPath = "dist/Bitig-$version-windows.zip"
+          if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
+          Compress-Archive -Path dist/windows/* -DestinationPath $zipPath -Force
+          Get-Item $zipPath | Format-List Name, Length
+
+      - name: Upload Windows release artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: dist/Bitig-*-windows.zip
+          if-no-files-found: error
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [build-linux, build-macos, build-windows]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download all platform release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS.txt & verify
+        run: |
+          cd release-assets
+          sha256sum -- * > ../SHA256SUMS.txt
+          mv ../SHA256SUMS.txt ./SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+          ls -lh
+          cat SHA256SUMS.txt
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="${{ inputs.tag || github.ref_name }}"
+          VERSION="${TAG#v}"
+          NOTES_FILE="$(mktemp)"
+
+          cat > "${NOTES_FILE}" <<'EOF'
+          ## Bitig __TAG__ — Çapraz Platform Sürümü (Linux · macOS · Windows)
+
+          29.721 maddelik %100 çevrimdışı Rust çekirdeği (`bitig-core`) ile **Linux (Pardus / Ubuntu / Debian)**, **macOS (Universal Apple Silicon `arm64` + Intel `x86_64`)** ve **Windows 10/11 (`x64` + `x86` TSF)** için hazır kurulum paketleri.
+
+          ### Hızlı Kurulum
+
+          #### Linux (Pardus 23/25 · Ubuntu 22.04+ · Debian 12+)
+          ```bash
+          curl -LO https://github.com/wwardaww/bitig/releases/download/__TAG__/bitig___VERSION___amd64.deb
+          sudo apt install ./bitig___VERSION___amd64.deb
+          ibus restart
+          ```
+          Ardından **Ayarlar → Klavye → Giriş Kaynakları → `+` → Türkçe → `Türkçe (Bitig)`** kaynağını ekleyin.
+
+          #### macOS (Apple Silicon `arm64` & Intel `x86_64`)
+          ```bash
+          curl -LO https://github.com/wwardaww/bitig/releases/download/__TAG__/Bitig-__VERSION__-macos-universal.tar.gz
+          tar -xzf Bitig-__VERSION__-macos-universal.tar.gz
+          mkdir -p "$HOME/Library/Input Methods"
+          cp -R Bitig.app "$HOME/Library/Input Methods/"
+          ```
+          Oturumu kapatıp açtıktan sonra **System Settings → Keyboard → Text Input → Edit → `+` → Turkish → `Bitig`** kaynağını etkinleştirin.
+
+          #### Windows 10 / 11 (`x64` & `x86`)
+          1. `Bitig-__VERSION__-windows.zip` arşivini indirip bir klasöre çıkarın.
+          2. Yönetici (**Administrator**) PowerShell içinde çıkarılan klasörde şu komutu çalıştırın:
+          ```powershell
+          powershell -ExecutionPolicy Bypass -File .\install.ps1
+          ```
+          3. `Win + Space` ile **Türkçe (Bitig)** klavyesine geçin. Kaldırmak için `uninstall.ps1` betiğini yönetici olarak çalıştırın.
+
+          ### Doğrulama (SHA-256)
+          ```bash
+          sha256sum -c SHA256SUMS.txt
+          ```
+          EOF
+
+          sed -i "s/__TAG__/${TAG}/g; s/__VERSION__/${VERSION}/g" "${NOTES_FILE}"
+
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release edit "${TAG}" \
+              --title "Bitig ${TAG} — Linux, macOS & Windows" \
+              --notes-file "${NOTES_FILE}"
+            gh release upload "${TAG}" release-assets/* --clobber
+          else
+            gh release create "${TAG}" release-assets/* \
+              --title "Bitig ${TAG} — Linux, macOS & Windows" \
+              --notes-file "${NOTES_FILE}"
+          fi

@@ -104,14 +104,21 @@ Tarihî Türk yazı dilleriyle yazmak isteyen kullanıcılar genelde iki yoldan 
 
 ### Pardus 23/25 (GNOME & XFCE), Ubuntu 22.04+, Debian 12+
 
-Hazır `.deb` paketini [GitHub Releases](https://github.com/wwardaww/bitig/releases) sayfasından indirin veya kaynaktan üretip kurun:
+Hazır `.deb` paketini [GitHub Releases](https://github.com/wwardaww/bitig/releases/latest) sayfasından indirip tek komutla kurabilirsiniz:
 
 ```bash
-# Kaynaktan .deb üretimi ve kurulumu
+curl -LO https://github.com/wwardaww/bitig/releases/latest/download/bitig_0.2.0_amd64.deb
+sudo apt install ./bitig_0.2.0_amd64.deb
+ibus restart
+```
+
+Veya kaynaktan üretip kurmak için:
+
+```bash
 git clone https://github.com/wwardaww/bitig.git
 cd bitig
 bash linux/packaging/build-deb.sh
-sudo apt install ./dist/bitig_0.1.0_amd64.deb
+sudo apt install ./dist/bitig_0.2.0_amd64.deb
 ibus restart
 ```
 
@@ -137,6 +144,17 @@ bash linux/install-user.sh
 
 ### macOS (Apple Silicon `arm64` & Intel `x86_64`)
 
+Hazır Universal (`arm64` + `x86_64`) `Bitig.app` paketini [GitHub Releases](https://github.com/wwardaww/bitig/releases/latest) sayfasından indirip kurun:
+
+```bash
+curl -LO https://github.com/wwardaww/bitig/releases/latest/download/Bitig-0.2.0-macos-universal.tar.gz
+tar -xzf Bitig-0.2.0-macos-universal.tar.gz
+mkdir -p "$HOME/Library/Input Methods"
+cp -R Bitig.app "$HOME/Library/Input Methods/"
+```
+
+Veya kaynaktan derlemek için:
+
 ```bash
 git clone https://github.com/wwardaww/bitig.git
 cd bitig
@@ -148,7 +166,14 @@ Oturumu kapatıp açtıktan sonra **System Settings → Keyboard → Text Input 
 
 ### Windows 10 / 11 (`x64` & `x86`)
 
-Gereksinimler: [Rust](https://rustup.rs) (`stable-x86_64-pc-windows-msvc`) ve Visual Studio Build Tools (**C++ ile masaüstü geliştirme** iş yükü).
+Hazır [GitHub Releases](https://github.com/wwardaww/bitig/releases/latest) paketini (`Bitig-0.2.0-windows.zip`) indirip çıkarın ve yönetici (**Administrator**) PowerShell'de kurulum betiğini çalıştırın:
+
+```powershell
+# Bitig-0.2.0-windows.zip arşivini çıkardığınız klasörde (Yönetici PowerShell):
+powershell -ExecutionPolicy Bypass -File .\install.ps1
+```
+
+Kaynaktan derlemek için gereksinimler: [Rust](https://rustup.rs) (`stable-x86_64-pc-windows-msvc`) ve Visual Studio Build Tools (**C++ ile masaüstü geliştirme** iş yükü).
 
 ```powershell
 git clone https://github.com/wwardaww/bitig.git
@@ -183,8 +208,8 @@ python3 linux/ibus/test_ibus_bridge.py
 
 # 3. Pardus / Ubuntu / Debian .deb paketini üret ve doğrula
 bash linux/packaging/build-deb.sh
-dpkg-deb --info dist/bitig_0.1.0_amd64.deb
-dpkg-deb --contents dist/bitig_0.1.0_amd64.deb
+dpkg-deb --info dist/bitig_0.2.0_amd64.deb
+dpkg-deb --contents dist/bitig_0.2.0_amd64.deb
 ```
 
 ```powershell
@@ -200,13 +225,13 @@ powershell -ExecutionPolicy Bypass -File windows\build-windows.ps1
 
 | Platform | Mimari / Köprü | Durum |
 | :--- | :--- | :---: |
-| **Rust Çekirdek (`bitig-core`)** | 29.721 gömülü madde + C-ABI ([`core/include/bitig.h`](./core/include/bitig.h)) | **Hazır (`v0.1.0`)** |
-| **Linux / Pardus / Ubuntu / Debian** | IBus (`Python GI` + `ctypes`) + `.deb` paketi | **Hazır (`v0.1.0`)** |
-| **macOS (Universal `arm64 + x86_64`)** | Swift `InputMethodKit` (`Bitig.app`) + GitHub Actions CI | **Hazır (`v0.1.0`)** |
-| **Linux Wayland / KDE (Fcitx5)** | C++ Fcitx5 addon (`bitig.h` üzerinden) | Planlandı (`v0.2`) |
-| **Windows 10 / 11 (`x64 + x86`)** | Rust Text Services Framework (TSF) COM DLL (`windows/`, `bitig_tsf.dll`) | **Hazır (`v0.1.0`)** |
-| **Android** | `InputMethodService` + Kotlin JNI (`libbitig_core.so`) | Planlandı (`v0.3`) |
-| **iOS / iPadOS** | `UIInputViewController` + Swift `XCFramework` (`libbitig_core.a`) | Planlandı (`v0.3`) |
+| **Rust Çekirdek (`bitig-core`)** | 29.721 gömülü madde + C-ABI ([`core/include/bitig.h`](./core/include/bitig.h)) | **Hazır (`v0.2.0`)** |
+| **Linux / Pardus / Ubuntu / Debian** | IBus (`Python GI` + `ctypes`) + `.deb` paketi | **Hazır (`v0.2.0`)** |
+| **macOS (Universal `arm64 + x86_64`)** | Swift `InputMethodKit` (`Bitig.app`) + GitHub Releases | **Hazır (`v0.2.0`)** |
+| **Windows 10 / 11 (`x64 + x86`)** | Rust Text Services Framework (TSF) COM DLL (`windows/`, `bitig_tsf.dll`) | **Hazır (`v0.2.0`)** |
+| **Linux Wayland / KDE (Fcitx5)** | C++ Fcitx5 addon (`bitig.h` üzerinden) | Planlandı (`v0.3`) |
+| **Android** | `InputMethodService` + Kotlin JNI (`libbitig_core.so`) | Planlandı (`v0.4`) |
+| **iOS / iPadOS** | `UIInputViewController` + Swift `XCFramework` (`libbitig_core.a`) | Planlandı (`v0.4`) |
 
 ---
 
@@ -279,7 +304,7 @@ Bitig'in çevrimdışı gömülü sözlükleri, yüzyıllar boyunca Türk yazı 
 
 ## Lisans / Licensing
 
-- **Yazılım Kodu (`core/`, `linux/`, `macos/`):** [Mozilla Public License 2.0 (`MPL-2.0`)](./LICENSE) — dosya bazlı copyleft; Debian, Pardus, Fedora, Arch resmî depoları ile macOS / iOS / Android mağazalarıyla tam uyumlu.
+- **Yazılım Kodu (`core/`, `linux/`, `macos/`, `windows/`):** [Mozilla Public License 2.0 (`MPL-2.0`)](./LICENSE) — dosya bazlı copyleft; Debian, Pardus, Fedora, Arch resmî depoları ile macOS / iOS / Android mağazalarıyla tam uyumlu.
 - **Gömülü Sözlük Verileri (`data/`):** [CC BY-NC-SA 4.0](./DATA-LICENSE.md) — tüm klasik üstatlar, açık veri derlemleri ve modern Türkoloji atıfları `DATA-LICENSE.md` dosyasında yer almaktadır.
 
 ---
