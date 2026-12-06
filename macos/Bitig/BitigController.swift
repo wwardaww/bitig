@@ -35,7 +35,7 @@ final class BitigController: IMKInputController {
         super.init(server: server, delegate: delegate, client: inputClient)
         self.engine = bitig_engine_new()
         if let eng = self.engine {
-            bitig_set_mode(eng, UInt8(BITIG_MODE_CHAGATAI.rawValue))
+            bitig_set_mode(eng, BitigAppContext.activeMode)
         }
     }
 
@@ -44,6 +44,34 @@ final class BitigController: IMKInputController {
             bitig_engine_free(eng)
             self.engine = nil
         }
+    }
+
+    override func activateServer(_ sender: Any!) {
+        super.activateServer(sender)
+        if let eng = engine, bitig_get_mode(eng) != BitigAppContext.activeMode {
+            bitig_set_mode(eng, BitigAppContext.activeMode)
+        }
+    }
+
+    override func deactivateServer(_ sender: Any!) {
+        if let eng = engine {
+            bitig_clear(eng)
+        }
+        lastCandidates = []
+        BitigAppContext.candidatesWindow?.hide()
+        super.deactivateServer(sender)
+    }
+
+    private func switchMode(_ newMode: UInt8, client: Any!) {
+        BitigAppContext.activeMode = newMode
+        guard let eng = engine else { return }
+        if newMode == UInt8(BITIG_MODE_LATIN.rawValue),
+           let state = currentState(), !state.preedit.isEmpty {
+            let committed = consumeRustString(bitig_commit_raw(eng))
+            commitText(committed, client: client)
+        }
+        bitig_set_mode(eng, newMode)
+        syncUI(client: client)
     }
 
     private func consumeRustString(_ ptr: UnsafeMutablePointer<CChar>?) -> String {
@@ -88,9 +116,14 @@ final class BitigController: IMKInputController {
             replacementRange: NSRange(location: NSNotFound, length: 0)
         )
 
-        if !state.candidates.isEmpty {
-            BitigAppContext.candidatesWindow?.update()
-            BitigAppContext.candidatesWindow?.show(kIMKLocateCandidatesBelowHint)
+        if !state.candidates.isEmpty, let window = BitigAppContext.candidatesWindow {
+            window.update()
+            window.show(kIMKLocateCandidatesBelowHint)
+            let idx = min(max(state.selected_index, 0), state.candidates.count - 1)
+            let candId = window.candidateIdentifier(atLineNumber: idx)
+            if candId != NSNotFound {
+                window.selectCandidate(withIdentifier: candId)
+            }
         } else {
             BitigAppContext.candidatesWindow?.hide()
         }
@@ -103,6 +136,12 @@ final class BitigController: IMKInputController {
                 text,
                 replacementRange: NSRange(location: NSNotFound, length: 0)
             )
+        } else {
+            textInput.setMarkedText(
+                "",
+                selectionRange: NSRange(location: 0, length: 0),
+                replacementRange: NSRange(location: NSNotFound, length: 0)
+            )
         }
         lastCandidates = []
         BitigAppContext.candidatesWindow?.hide()
@@ -113,27 +152,29 @@ final class BitigController: IMKInputController {
             return false
         }
 
-        let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        // Keep engine mode synchronized with the global active mode across windows/apps
+        if bitig_get_mode(eng) != BitigAppContext.activeMode {
+            bitig_set_mode(eng, BitigAppContext.activeMode)
+        }
+
+        // Mask only core modifiers so `.function` on F1-F12 and `.capsLock` never break hotkeys
+        let mods = event.modifierFlags.intersection([.shift, .control, .option, .command])
         let keyCode = event.keyCode
 
         // Quick mode hotkeys: Shift+F6(97), F7(98), F8(100), F9(101)
         if mods == .shift {
             switch keyCode {
             case 97:
-                bitig_set_mode(eng, UInt8(BITIG_MODE_LATIN.rawValue))
-                syncUI(client: sender)
+                switchMode(UInt8(BITIG_MODE_LATIN.rawValue), client: sender)
                 return true
             case 98:
-                bitig_set_mode(eng, UInt8(BITIG_MODE_CHAGATAI.rawValue))
-                syncUI(client: sender)
+                switchMode(UInt8(BITIG_MODE_CHAGATAI.rawValue), client: sender)
                 return true
             case 100:
-                bitig_set_mode(eng, UInt8(BITIG_MODE_OTTOMAN.rawValue))
-                syncUI(client: sender)
+                switchMode(UInt8(BITIG_MODE_OTTOMAN.rawValue), client: sender)
                 return true
             case 101:
-                bitig_set_mode(eng, UInt8(BITIG_MODE_GOKTURK.rawValue))
-                syncUI(client: sender)
+                switchMode(UInt8(BITIG_MODE_GOKTURK.rawValue), client: sender)
                 return true
             default:
                 break
@@ -143,8 +184,7 @@ final class BitigController: IMKInputController {
         // Ctrl+Shift+M cycles input modes
         if mods == [.control, .shift], event.charactersIgnoringModifiers?.lowercased() == "m" {
             let nextMode = (bitig_get_mode(eng) + 1) % 4
-            bitig_set_mode(eng, nextMode)
-            syncUI(client: sender)
+            switchMode(nextMode, client: sender)
             return true
         }
 
@@ -176,6 +216,18 @@ final class BitigController: IMKInputController {
                 syncUI(client: sender)
                 return true
             case 126: // Up
+                _ = bitig_move_selection(eng, -1)
+                syncUI(client: sender)
+                return true
+            case 121: // Page Down
+                _ = bitig_move_selection(eng, 3)
+                syncUI(client: sender)
+                return true
+            case 116: // Page Up
+                _ = bitig_move_selection(eng, -3)
+                syncUI(client: sender)
+                return true
+            case 48 where mods == .shift: // Shift+Tab -> previous candidate
                 _ = bitig_move_selection(eng, -1)
                 syncUI(client: sender)
                 return true
@@ -260,7 +312,7 @@ final class BitigController: IMKInputController {
 
     override func menu() -> NSMenu! {
         let menu = NSMenu(title: "Bitig")
-        let current = engine.map { bitig_get_mode($0) } ?? 0
+        let current = BitigAppContext.activeMode
 
         let items: [(String, UInt8, Selector)] = [
             ("Latin (Aa)", UInt8(BITIG_MODE_LATIN.rawValue), #selector(selectLatinMode)),
@@ -279,18 +331,18 @@ final class BitigController: IMKInputController {
     }
 
     @objc private func selectLatinMode() {
-        if let eng = engine { bitig_set_mode(eng, UInt8(BITIG_MODE_LATIN.rawValue)) }
+        switchMode(UInt8(BITIG_MODE_LATIN.rawValue), client: self.client())
     }
 
     @objc private func selectChagataiMode() {
-        if let eng = engine { bitig_set_mode(eng, UInt8(BITIG_MODE_CHAGATAI.rawValue)) }
+        switchMode(UInt8(BITIG_MODE_CHAGATAI.rawValue), client: self.client())
     }
 
     @objc private func selectOttomanMode() {
-        if let eng = engine { bitig_set_mode(eng, UInt8(BITIG_MODE_OTTOMAN.rawValue)) }
+        switchMode(UInt8(BITIG_MODE_OTTOMAN.rawValue), client: self.client())
     }
 
     @objc private func selectGokturkMode() {
-        if let eng = engine { bitig_set_mode(eng, UInt8(BITIG_MODE_GOKTURK.rawValue)) }
+        switchMode(UInt8(BITIG_MODE_GOKTURK.rawValue), client: self.client())
     }
 }
