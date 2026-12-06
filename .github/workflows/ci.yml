@@ -75,3 +75,32 @@ jobs:
         with:
           name: bitig-macos-universal
           path: dist/Bitig-macos-universal.tar.gz
+
+  windows:
+    name: Windows (Rust Tests + TSF IME DLL x64/x86)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+          targets: x86_64-pc-windows-msvc, i686-pc-windows-msvc
+
+      - name: Run Rust tests & strict clippy (core + TSF bridge)
+        run: |
+          cargo test -- --nocapture
+          cargo clippy --all-targets -- -D warnings
+          cargo clippy -p bitig-windows --target i686-pc-windows-msvc -- -D warnings
+
+      - name: Build TSF DLLs (x64 + x86)
+        shell: pwsh
+        run: ./windows/build-windows.ps1
+
+      - name: Upload Windows IME artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: bitig-windows
+          path: dist/windows/
